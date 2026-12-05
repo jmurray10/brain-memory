@@ -42,7 +42,7 @@ def create_account(conn: psycopg.Connection, name: str, kind: Literal["individua
     except psycopg.errors.UniqueViolation:
         raise ApiError(409, "name_taken", "an account with that name already exists") from None
     client, key = create_client(conn, r[0], FIRST_CLIENT, ["*"], ["*"], ns, is_admin=True,
-                                speaks_as_user=True)     # the account owner's own key
+                                speaks_as_user=True, may_forget=True)     # the account owner's own key
     return _row(r), client, key
 
 

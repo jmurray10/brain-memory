@@ -64,7 +64,23 @@ class ClaimIn(_In):
     quote: str = Field(min_length=3, max_length=2000)
 
 
-class TurnIn(_In):
+class ReviewIn(_In):
+    """The review state a turn is captured with (BM2). Only a key with may_confirm may send 'confirmed'. It is part
+    of the REST capture only: no MCP tool takes it."""
+    state: Literal["unreviewed", "confirmed"] = "unreviewed"
+    confirmed_by: str | None = Field(default=None, min_length=1, max_length=200)    # an outside id, free text
+    external_ref: str | None = Field(default=None, min_length=1, max_length=300)    # an outside pointer, free text
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.state == "confirmed" and not self.confirmed_by:
+            raise ValueError("a confirmed turn needs confirmed_by")
+        if self.state == "unreviewed" and self.confirmed_by:
+            raise ValueError("confirmed_by only goes with state confirmed")
+        return self
+
+
+class McpTurnIn(_In):
     role: Role
     text: str = Field(min_length=1, max_length=MAX_TURN_CHARS)
     ts: datetime | None = None              # ISO 8601; default now; no offset means UTC
@@ -73,6 +89,10 @@ class TurnIn(_In):
     meta: dict = Field(default_factory=dict)  # filename, page, url, ... (attachments: the client reads the file)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
     claims: list[ClaimIn] = Field(default_factory=list, max_length=MAX_CLAIMS_PER_TURN)
+
+
+class TurnIn(McpTurnIn):
+    review: ReviewIn | None = None          # REST only; the MCP tool takes McpTurnIn, which has no such field
 
 
 class ResolveIn(_In):
@@ -97,6 +117,7 @@ class RecallIn(_In):
     time_to: datetime | None = None
     rerank: bool = True
     screen: bool = True
+    confirmed_only: bool = False            # only passages from episodes captured as confirmed
 
 
 class AnswerIn(_In):
@@ -153,6 +174,8 @@ class ClientIn(_In):
     default_ns: str | None = None
     is_admin: bool = False
     speaks_as_user: bool = False            # this client's role=user turns are the user's own words
+    may_confirm: bool = False               # may capture episodes as confirmed (never an agent or squad key)
+    may_forget: bool = False                # may forget; separate from write scope
 
 
 class ConfirmDirectiveIn(_In):

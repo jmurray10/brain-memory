@@ -16,6 +16,12 @@ tab), not in a public issue. Include what you did, what happened and what you ex
   them with an admin key.
 - A turn written by a key that has not been allowed to speak as the user is stored as reported by an agent and
   files no claims.
+- Forget needs its own key flag, `may_forget`, apart from write scope. **Breaking (this release):** an existing key
+  keeps it only if it is an admin key or speaks as the user; every other existing key loses forget until an
+  admin runs `python -m brain.cli admin may-forget NAME`. New keys start without it.
+- A turn can be marked `confirmed` (with who confirmed it and an outside reference) only at capture, only by a key
+  with `may_confirm`, and never over MCP. The mark cannot change afterwards. Give `may_confirm` to the operator's
+  gateway key only, never to an agent or squad key. Recall can return only confirmed passages (`confirmed_only`).
 - Forget archives and can be undone. Erasing for good needs an admin key and an explicit confirmation, and is
   not available as an MCP tool, so a model cannot erase by mistake.
 - Rate limits and spend are kept per account; an optional per-account daily spend cap sits inside the service's.

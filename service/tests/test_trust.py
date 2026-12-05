@@ -187,7 +187,8 @@ def test_keys_default_to_not_speaking_as_the_user_except_the_owners(client):
 
 
 def test_erase_is_not_an_mcp_tool_and_a_client_key_cannot_erase(app, pool):  # noqa: F811
-    key = _make_key(app, name="grok-bot", read_ns=["jeff"], write_ns=["jeff"], default_ns="jeff")
+    key = _make_key(app, name="grok-bot", read_ns=["jeff"], write_ns=["jeff"], default_ns="jeff",
+                    may_forget=True)     # so the erase rule, not the forget flag, is what refuses
 
     async def fn(c):
         names = {t.name for t in (await c.list_tools()).tools}
@@ -313,5 +314,6 @@ def test_a_backup_older_than_the_trust_migration_loads():
     from brain import backup
     assert backup.fill_defaults("directive", {"id": 1, "text": "x"}) == {"status": "confirmed", "id": 1, "text": "x"}
     assert backup.fill_defaults("directive", {"status": "pending"}) == {"status": "pending"}
-    assert backup.fill_defaults("api_client", {"name": "k"}) == {"speaks_as_user": False, "name": "k"}
-    assert backup.fill_defaults("episode", {"id": 3}) == {"id": 3}
+    assert backup.fill_defaults("api_client", {"name": "k"}) == {"speaks_as_user": False, "may_confirm": False,
+                                                                       "may_forget": False, "name": "k"}
+    assert backup.fill_defaults("episode", {"id": 3}) == {"review_state": "unreviewed", "id": 3}

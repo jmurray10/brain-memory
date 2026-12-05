@@ -33,7 +33,7 @@ from .db import tenant
 from .errors import ApiError, error_body
 from .middleware import new_request_id
 from .claims import CLAIMS_CONTRACT
-from .schemas import AnswerIn, CaptureIn, DirectiveIn, EntityIn, ForgetIn, NamespaceIn, RecallIn, RestoreIn, TurnIn
+from .schemas import AnswerIn, CaptureIn, DirectiveIn, EntityIn, ForgetIn, NamespaceIn, McpTurnIn, RecallIn, RestoreIn
 
 INSTRUCTIONS = (
     "This server is the user's long-term memory. At the start of a session call memory_session_start and follow "
@@ -65,7 +65,8 @@ DESCRIPTIONS = {
         "Forget turns (episode ids or a whole session) or everything known about one person or thing (entity): it "
         "leaves recall, context, pages and export at once, and what it had replaced holds again. Nothing is "
         "erased: memory_restore undoes it. Only use when the user asks to forget. Permanent erase is not "
-        "available here: tell the user to run it themselves (the CLI with their admin key)."),
+        "available here: tell the user to run it themselves (the CLI with their admin key). Needs a key the user "
+        "has allowed to forget (may_forget); without it the call is refused."),
     "memory_restore": "Undo a forget: bring back forgotten turns (episode ids or a session) or a forgotten entity.",
     "memory_session_start": (
         "Call once at the start of a session: returns the user's standing directives and one-line summaries of the "
@@ -116,16 +117,18 @@ def build_server(backend: Backend) -> MCPServer:
     mcp = MCPServer(name="brain", title="Brain-Memory", instructions=INSTRUCTIONS, version=__version__)
 
     @mcp.tool(description=DESCRIPTIONS["memory_capture"], annotations=WRITE)
-    async def memory_capture(turns: list[TurnIn], ctx: Context, session_id: str | None = None,
+    async def memory_capture(turns: list[McpTurnIn], ctx: Context, session_id: str | None = None,
                              namespace: str | None = None) -> dict[str, Any]:
-        return await backend.call("capture", _model(CaptureIn, turns=turns, session_id=session_id,
+        return await backend.call("capture", _model(CaptureIn, turns=[t.model_dump(exclude_none=True) for t in turns], session_id=session_id,
                                                     namespace=namespace), ctx)
 
     @mcp.tool(description=DESCRIPTIONS["memory_recall"], annotations=READ)
     async def memory_recall(query: str, ctx: Context, k: int = 10, namespace: str | None = None,
-                            time_from: datetime | None = None, time_to: datetime | None = None) -> dict[str, Any]:
+                            time_from: datetime | None = None, time_to: datetime | None = None,
+                            confirmed_only: bool = False) -> dict[str, Any]:
         return await backend.call("recall", _model(RecallIn, query=query, k=k, namespace=namespace,
-                                                   time_from=time_from, time_to=time_to), ctx)
+                                                   time_from=time_from, time_to=time_to,
+                                                   confirmed_only=confirmed_only), ctx)
 
     @mcp.tool(description=DESCRIPTIONS["memory_context"], annotations=READ)
     async def memory_context(question: str, ctx: Context, question_date: str | None = None,
@@ -224,7 +227,8 @@ class LocalBackend:
                                     st.write_path_enabled, st.dates_enabled)
             if op == "recall":
                 return core.recall(conn, prov, caller, b.namespace, b.query, b.k, b.namespaces, b.session_id,
-                                   b.channels, b.time_from, b.time_to, b.rerank, b.screen, rid)
+                                   b.channels, b.time_from, b.time_to, b.rerank, b.screen, rid,
+                                   confirmed_only=b.confirmed_only)
             if op == "answer":
                 return core.answer(conn, prov, caller, b.namespace, b.question, b.question_date, b.style, rid,
                                    when_route=st.when_route_enabled,

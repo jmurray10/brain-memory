@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Breaking
+
+- **Model names come only from the environment.** Set `VOYAGE_MODEL`, `TYPESAFE_MODEL` and `ANSWER_MODEL`. There
+  is no default in code any more. With `BRAIN_OFFLINE=0`, a missing one stops the service (and the worker) at start
+  with an error that names the variable. With `BRAIN_OFFLINE=1` none is needed. The values the measured results
+  used were `voyage-4-lite`, `jev-1.13.0` and `claude-haiku-5-5`. This is security and configuration hardening, so
+  CONTRIBUTING rule 2 (behaviour behind a setting, off by default) does not apply: a setting that brought back
+  code defaults would defeat it. Reason: two services must not drift on a pin, and a default hides a mismatch.
+- **Forget needs `may_forget`.** It is a key flag apart from write scope, and `memory_forget` (MCP), `/v1/forget`
+  and the CLI all refuse without it (`forget_not_allowed`). Migration 016 gives it to existing admin keys and keys
+  that speak as the user, and takes it from every other existing key. Grant it again with
+  `python -m brain.cli admin may-forget NAME`. New keys default to off; an account's first key and a key made by
+  `setup` have it. Least privilege is the point, so (as with the model names) there is no setting to bring back
+  open forget.
+
+### Added
+
+- **Review state on the episode** (migration 016): `unreviewed` or `confirmed`, with `confirmed_by` (an outside id),
+  `confirmed_at` and `external_ref`. Set only at capture, only by a key with the new `may_confirm` flag (the
+  operator key has it; give it to no agent or squad key), never over MCP, and fixed afterwards. Claims filed from an
+  episode carry the state. Recall returns it with every passage and accepts `confirmed_only`. Export and the
+  account export carry it. `brain.cli admin may-confirm NAME` grants the flag; `brain.cli recall --confirmed-only`.
+
 ## 0.1.0 (first public release)
 
 The brain as measured in [RESULTS.md](RESULTS.md).

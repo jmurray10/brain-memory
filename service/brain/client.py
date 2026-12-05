@@ -142,6 +142,10 @@ class BrainClient:
         return self.request("POST", f"/v1/admin/clients/{quote(name, safe='')}/speaks-as-user",
                             params={"allow": "true" if allow else "false", "account": account})
 
+    def set_flag(self, name: str, flag: str, allow: bool = True, account: str | None = None) -> dict:
+        return self.request("POST", f"/v1/admin/clients/{quote(name, safe='')}/{flag.replace('_', '-')}",
+                            params={"allow": "true" if allow else "false", "account": account})
+
     def revoke_client(self, name: str, account: str | None = None) -> dict:
         return self.request("POST", f"/v1/admin/clients/{quote(name, safe='')}/revoke", params={"account": account})
 

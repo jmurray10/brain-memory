@@ -480,7 +480,8 @@ def test_export_markdown_and_jsonl(client):
     lines = [json.loads(x) for x in j.text.splitlines()]
     assert [x["text"] for x in lines] == ["Lease text.", SISTER["text"], "I moved to Denver.\nIt is sunny."]
     assert set(lines[0]) == {"id", "session_id", "ts", "recorded_at", "role", "speaker", "channel", "text", "meta",
-                             "client", "idempotency_key"}
+                             "client", "idempotency_key", "review_state", "confirmed_by", "confirmed_at",
+                             "external_ref"}
     assert client.get("/v1/export?namespace=jeff&format=csv", headers=ADMIN).status_code == 422
 
 
