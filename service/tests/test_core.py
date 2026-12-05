@@ -78,7 +78,8 @@ def test_idempotent_capture(client, pool):
     first = cap(client, [t]).json()
     again = cap(client, [t, {**MOVE, "idempotency_key": "msg-2"}]).json()
     assert again["deduped"] == 1
-    assert again["episodes"][0] == {"id": first["episodes"][0]["id"], "chunks": 1, "embedded": True, "deduped": True}
+    assert again["episodes"][0] == {"id": first["episodes"][0]["id"], "chunks": 1, "embedded": True, "deduped": True,
+                                      "review_state": "unreviewed"}
     assert again["episodes"][1]["deduped"] is False
     assert db(pool, "select count(*) from brain.episode")[0][0] == 2
     assert db(pool, "select count(*) from brain.chunk")[0][0] == 2
@@ -577,6 +578,9 @@ def test_users_restore_their_own_forgets_and_the_admin_endpoint_stays_operator_o
     assert restore(client, headers=writer, episode_ids=[eid]).status_code == 403          # /v1/admin/restore
     assert restore(client, session_id="x", episode_ids=[eid]).status_code == 400
     r = client.post("/v1/restore", headers=writer, json={"namespace": "jeff", "episode_ids": [eid]})
+    assert r.status_code == 403 and r.json()["error"] == "forget_not_allowed"       # restore needs may_forget too
+    client.post("/v1/admin/clients/writer/may-forget", headers=ADMIN)
+    r = client.post("/v1/restore", headers=writer, json={"namespace": "jeff", "episode_ids": [eid]})
     assert r.status_code == 200 and [e["id"] for e in r.json()["restored"]] == [eid]       # the user's own undo
 
 
@@ -620,7 +624,8 @@ def test_resent_forgotten_turn_is_not_brought_back(client):
     forget(client, episode_ids=[eid])
     again = cap(client, [t]).json()
     assert again["deduped"] == 1
-    assert again["episodes"][0] == {"id": eid, "chunks": 0, "embedded": False, "deduped": True, "forgotten": True}
+    assert again["episodes"][0] == {"id": eid, "chunks": 0, "embedded": False, "deduped": True, "forgotten": True,
+                                      "review_state": "unreviewed"}
     assert not rec(client, "sister Austin").json()["items"]
 
 
