@@ -219,12 +219,18 @@ def capture(conn: psycopg.Connection, providers: Providers, caller: Caller, name
              Jsonb(t.meta), t.idempotency_key, "confirmed" if confirmed else "unreviewed",
              rv.confirmed_by if confirmed else None, confirmed, rv.external_ref if rv else None)).fetchone()
         if row is None:  # same (namespace, idempotency_key) seen before
-            eid, forgotten = conn.execute("""select id, deleted_at is not null from episode
-                                             where namespace = %s and idempotency_key = %s""",
-                                          (ns, t.idempotency_key)).fetchone()
+            eid, forgotten, stored = conn.execute("""select id, deleted_at is not null, review_state from episode
+                                                     where namespace = %s and idempotency_key = %s""",
+                                                  (ns, t.idempotency_key)).fetchone()
+            if confirmed and stored != "confirmed":
+                # Never dedupe a confirm into an unreviewed episode: the gateway would think it is confirmed.
+                raise ApiError(409, "review_conflict", "an episode with this idempotency_key exists and is not "
+                                                       "confirmed; the state cannot change after capture. Use a "
+                                                       "new idempotency_key to capture it as confirmed")
             n, n_emb = conn.execute("""select count(*), count(embedding) from chunk
                                        where kind = 'episode_line' and ref_id = %s""", (eid,)).fetchone()
-            out = {"id": eid, "chunks": n, "embedded": n > 0 and n == n_emb, "deduped": True}
+            out = {"id": eid, "chunks": n, "embedded": n > 0 and n == n_emb, "deduped": True,
+                   "review_state": stored}
             if forgotten:
                 out["forgotten"] = True
             episodes.append(out)
@@ -791,7 +797,9 @@ def _purge(conn: psycopg.Connection, ids: list[int]) -> int:
     if not ids:
         return 0
     conn.execute("delete from chunk where kind = 'episode_line' and ref_id = any(%s)", (ids,))   # stragglers
-    return conn.execute("""update episode set body = '', meta = '{}'::jsonb, speaker = null, purged_at = now()
+    # confirmed_by and external_ref are outside ids that can name a person: they go with the text (migration 017)
+    return conn.execute("""update episode set body = '', meta = '{}'::jsonb, speaker = null, purged_at = now(),
+                                  confirmed_by = null, external_ref = null
                            where id = any(%s) and deleted_at is not null and purged_at is null""", (ids,)).rowcount
 
 
@@ -934,6 +942,7 @@ def restore(conn: psycopg.Connection, providers: Providers, caller: Caller, name
     rebuilt. Not restored: decision_log rows forget deleted (they carried the text). entity=... undoes an entity
     forget."""
     ns = caller.namespace(namespace, write=True)
+    caller.require_may_forget()      # undoing a forget is as strong as forgetting: the same flag
     if entity is not None:
         if episode_ids or session_id:
             raise ApiError(400, "bad_request", "restore an entity on its own (no episode_ids or session_id)")

@@ -82,16 +82,20 @@ def _url():
 
 def test_recall_returns_the_state_and_confirmed_only_filters(client):
     gate = _key(client, "gateway", may_confirm=True)
+    # many unconfirmed matches that rank above the confirmed one, more than the shortlist and k, so a filter applied
+    # after the cut would return nothing
+    from brain.core import SHORTLIST
+    cap(client, [{"role": "assistant", "text": f"The boiler was serviced in April by Initech, boiler boiler service "
+                                               f"{i}."} for i in range(max(SHORTLIST, 30) + 20)], headers=gate)
     cap(client, [{"role": "assistant", "text": "The boiler was serviced in March by Acme.", "review": CONFIRMED}],
         headers=gate)
-    cap(client, [{"role": "assistant", "text": "The boiler was serviced in April by Initech."}], headers=gate)
-    items = rec(client, "who serviced the boiler").json()["items"]
-    assert len(items) == 2 and all("review_state" in i for i in items)
-    by = {i["review_state"]: i for i in items}
-    assert by["confirmed"]["confirmed_by"] == "pm-17" and by["confirmed"]["external_ref"] == "ticket-9"
-    assert by["confirmed"]["confirmed_at"] and by["unreviewed"]["confirmed_by"] is None
-    only = rec(client, "who serviced the boiler", confirmed_only=True).json()["items"]
+    items = rec(client, "boiler boiler service Initech", k=5).json()["items"]
+    assert items and all("review_state" in i for i in items)
+    assert all(i["review_state"] == "unreviewed" for i in items)        # the confirmed one ranks low: not in the top 5
+    assert items[0]["confirmed_by"] is None and items[0]["confirmed_at"] is None
+    only = rec(client, "boiler boiler service Initech", k=5, confirmed_only=True).json()["items"]
     assert [i["review_state"] for i in only] == ["confirmed"] and "Acme" in only[0]["text"]
+    assert only[0]["confirmed_by"] == "pm-17" and only[0]["external_ref"] == "ticket-9" and only[0]["confirmed_at"]
 
 
 def test_confirmed_only_with_nothing_confirmed_is_empty(client):
@@ -242,3 +246,99 @@ def test_a_backup_row_without_the_new_fields_loads_off():
     from brain import backup
     assert backup.fill_defaults("api_client", {"name": "k"})["may_forget"] is False
     assert backup.fill_defaults("episode", {"id": 1})["review_state"] == "unreviewed"
+
+
+# ---------------------------------------------------------------- review round: restore, idempotency, purge
+
+def test_restore_needs_may_forget_on_rest_and_mcp(client, app, pool):
+    eid = _episode(client)
+    owner = _key(client, "owner-voice", may_forget=True)
+    bot = _key(client, "agent")
+    assert client.post("/v1/forget", headers=owner, json={"episode_ids": [eid]}).status_code == 200
+    r = client.post("/v1/restore", headers=bot, json={"episode_ids": [eid]})
+    assert r.status_code == 403 and r.json()["error"] == "forget_not_allowed"
+    r = client.post("/v1/restore", headers=bot, json={"entity": "anyone"})
+    assert r.status_code == 403 and r.json()["error"] == "forget_not_allowed"
+    assert _rows(pool, "select deleted_at is not null from brain.episode") == [(True,)]
+    assert client.post("/v1/restore", headers=owner, json={"episode_ids": [eid]}).status_code == 200
+
+
+def test_memory_restore_over_mcp_refuses_without_the_flag(app, pool):
+    plain = _make_key(app, name="agent", read_ns=["jeff"], write_ns=["jeff"], default_ns="jeff")
+    flagged = _make_key(app, name="owner-voice", read_ns=["jeff"], write_ns=["jeff"], default_ns="jeff",
+                        may_forget=True)
+
+    async def forget(c):
+        await c.call_tool("memory_capture", {"turns": [{"role": "assistant", "text": "Forget then restore."}]})
+        return await c.call_tool("memory_forget", {"episode_ids": [1]})
+    assert not run_mcp(app, flagged, forget).is_error
+
+    async def restore(c):
+        return await c.call_tool("memory_restore", {"episode_ids": [1]})
+    refused = run_mcp(app, plain, restore)
+    assert refused.is_error and "forget_not_allowed" in refused.content[0].text
+    assert _rows(pool, "select deleted_at is not null from brain.episode") == [(True,)]
+    assert not run_mcp(app, flagged, restore).is_error
+
+
+def test_a_confirm_never_dedupes_into_an_unreviewed_episode(client, pool):
+    gate = _key(client, "gateway", may_confirm=True)
+    turn = {"role": "assistant", "text": "Same turn twice.", "idempotency_key": "k-1"}
+    first = cap(client, [turn], headers=gate)
+    assert first.status_code == 200 and first.json()["episodes"][0]["review_state"] == "unreviewed"
+    r = cap(client, [{**turn, "review": CONFIRMED}], headers=gate)
+    assert r.status_code == 409 and r.json()["error"] == "review_conflict"
+    assert _rows(pool, "select review_state, confirmed_by from brain.episode") == [("unreviewed", None)]
+    # a plain re-send is a dedupe that says what is stored
+    again = cap(client, [turn], headers=gate).json()["episodes"][0]
+    assert again["deduped"] and again["review_state"] == "unreviewed"
+
+
+def test_a_confirmed_resend_dedupes_and_reports_confirmed(client):
+    gate = _key(client, "gateway", may_confirm=True)
+    turn = {"role": "assistant", "text": "Confirmed once.", "idempotency_key": "k-2", "review": CONFIRMED}
+    assert cap(client, [turn], headers=gate).status_code == 200
+    again = cap(client, [turn], headers=gate)
+    assert again.status_code == 200 and again.json()["episodes"][0]["deduped"]
+    assert again.json()["episodes"][0]["review_state"] == "confirmed"
+
+
+def test_a_409_in_a_batch_writes_nothing(client, pool):
+    gate = _key(client, "gateway", may_confirm=True)
+    cap(client, [{"role": "assistant", "text": "Old unreviewed.", "idempotency_key": "k-3"}], headers=gate)
+    r = cap(client, [{"role": "assistant", "text": "A fresh one."},
+                     {"role": "assistant", "text": "Old unreviewed.", "idempotency_key": "k-3", "review": CONFIRMED}],
+            headers=gate)
+    assert r.status_code == 409
+    assert _rows(pool, "select count(*) from brain.episode") == [(1,)]
+
+
+def test_purge_clears_the_outside_ids_and_nothing_else_may(client, pool):
+    from brain import core
+    gate = _key(client, "gateway", may_confirm=True)
+    cap(client, [{"role": "assistant", "text": "Name of a person.", "review": CONFIRMED}], headers=gate)
+    assert client.post("/v1/forget", headers=ADMIN, json={"namespace": "jeff", "episode_ids": [1]}).status_code == 200
+    # clearing the ids without a purge is still refused
+    with psycopg.connect(_url(), autocommit=True) as c:
+        with pytest.raises(psycopg.errors.RaiseException):
+            c.execute("update brain.episode set confirmed_by = null, external_ref = null")
+        with pytest.raises(psycopg.errors.RaiseException):
+            c.execute("update brain.episode set confirmed_by = 'x', purged_at = now()")
+    r = client.post("/v1/forget", headers=ADMIN, json={"namespace": "jeff", "episode_ids": [1], "purge": True,
+                                                       "confirm_erase": True})
+    assert r.status_code == 200, r.text
+    assert _rows(pool, """select body, confirmed_by, external_ref, review_state, confirmed_at is not null
+                          from brain.episode""") == [("", None, None, "confirmed", True)]
+
+
+def test_the_nightly_purge_clears_them_too(client, pool):
+    from brain import core
+    gate = _key(client, "gateway", may_confirm=True)
+    cap(client, [{"role": "assistant", "text": "Another person.", "review": CONFIRMED}], headers=gate)
+    client.post("/v1/forget", headers=ADMIN, json={"namespace": "jeff", "episode_ids": [1]})
+    with psycopg.connect(_url(), autocommit=True) as c:
+        c.execute("update brain.episode set deleted_at = now() - interval '3 days'")
+        c.execute("set search_path = brain, extensions, public")
+        assert core.purge_forgotten(c, 1) == 1
+    assert _rows(pool, "select confirmed_by, external_ref, purged_at is not null from brain.episode") == [
+        (None, None, True)]

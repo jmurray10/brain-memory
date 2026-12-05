@@ -16,7 +16,8 @@ tab), not in a public issue. Include what you did, what happened and what you ex
   them with an admin key.
 - A turn written by a key that has not been allowed to speak as the user is stored as reported by an agent and
   files no claims.
-- Forget needs its own key flag, `may_forget`, apart from write scope. **Breaking (this release):** an existing key
+- Forget and restore both need their own key flag, `may_forget`, apart from write scope (a key that could restore
+  could undo a forget or an erase it did not make). **Breaking (this release):** an existing key
   keeps it only if it is an admin key or speaks as the user; every other existing key loses forget until an
   admin runs `python -m brain.cli admin may-forget NAME`. New keys start without it. An account's first key and the
   key `setup` makes for a client keep it by design: they are the owner's own keys.

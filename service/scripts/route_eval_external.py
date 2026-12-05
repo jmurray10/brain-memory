@@ -94,6 +94,8 @@ def main() -> int:
     from brain.settings import load as load_settings
     from brain.spend import MemorySpendStore, SpendMeter
     st = load_settings()
+    if not st.jev_model:
+        sys.exit("model name not set: TYPESAFE_MODEL (model names come only from the environment)")
     meter = SpendMeter(MemorySpendStore(), 1.0)
     jev = JevClient(meter, st.jev_key, st.jev_model)
     results = jev.ask_many([(router.state(r["question"], r.get("question_date")), router.ROUTER_QUESTIONS)
