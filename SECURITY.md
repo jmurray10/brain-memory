@@ -18,7 +18,8 @@ tab), not in a public issue. Include what you did, what happened and what you ex
   files no claims.
 - Forget needs its own key flag, `may_forget`, apart from write scope. **Breaking (this release):** an existing key
   keeps it only if it is an admin key or speaks as the user; every other existing key loses forget until an
-  admin runs `python -m brain.cli admin may-forget NAME`. New keys start without it.
+  admin runs `python -m brain.cli admin may-forget NAME`. New keys start without it. An account's first key and the
+  key `setup` makes for a client keep it by design: they are the owner's own keys.
 - A turn can be marked `confirmed` (with who confirmed it and an outside reference) only at capture, only by a key
   with `may_confirm`, and never over MCP. The mark cannot change afterwards. Give `may_confirm` to the operator's
   gateway key only, never to an agent or squad key. Recall can return only confirmed passages (`confirmed_only`).

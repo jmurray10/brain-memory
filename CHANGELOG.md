@@ -25,6 +25,14 @@
   episode carry the state. Recall returns it with every passage and accepts `confirmed_only`. Export and the
   account export carry it. `brain.cli admin may-confirm NAME` grants the flag; `brain.cli recall --confirmed-only`.
 
+### Known leftovers
+
+- `live-eval/config.py` still holds model names in code (a separate harness, not the service), and the reader price
+  tables in `service/scripts/readers.py` and `claims_eval.py` still name models. The service itself reads names
+  only from the environment.
+- The CLI `capture` command cannot set the review state; only REST can.
+- A key restored from a backup older than migration 016 has no `may_forget` until an admin grants it.
+
 ## 0.1.0 (first public release)
 
 The brain as measured in [RESULTS.md](RESULTS.md).
