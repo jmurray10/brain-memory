@@ -25,6 +25,7 @@ from typing import Callable
 
 import httpx
 
+from .settings import require_models
 from .spend import SpendMeter, est_tokens, haiku_cost, jev_cost, voyage_cost
 
 VOYAGE_URL = "https://api.voyageai.com/v1/embeddings"
@@ -112,7 +113,7 @@ class _LRU:
 class VoyageEmbedder:
     name = "voyage"
 
-    def __init__(self, meter: SpendMeter, key: str | None, model: str = "voyage-4-lite", dim: int = 1024,
+    def __init__(self, meter: SpendMeter, key: str | None, model: str, dim: int = 1024,
                  http: httpx.Client | None = None, max_retries: int = 3,
                  sleep: Callable[[float], None] = time.sleep, query_cache: int = 1024):
         self.meter, self._key, self.model, self.dim = meter, key, model, dim
@@ -206,7 +207,7 @@ def _validate_answers(provider: str, questions: dict, answers: dict) -> None:
 class JevClient:
     name = "jev"
 
-    def __init__(self, meter: SpendMeter, key: str | None, model: str = "jev-1.13.0",
+    def __init__(self, meter: SpendMeter, key: str | None, model: str,
                  http: httpx.Client | None = None, max_retries: int = 3,
                  sleep: Callable[[float], None] = time.sleep, workers: int = JEV_WORKERS):
         self.meter, self._key, self.model = meter, key, model
@@ -270,7 +271,7 @@ class Completion:
 class HaikuClient:
     name = "haiku"
 
-    def __init__(self, meter: SpendMeter, key: str | None, model: str = "claude-haiku-5-5",
+    def __init__(self, meter: SpendMeter, key: str | None, model: str,
                  http: httpx.Client | None = None, max_retries: int = 3,
                  sleep: Callable[[float], None] = time.sleep):
         self.meter, self._key, self.model = meter, key, model
@@ -419,6 +420,8 @@ class Providers:
 def make_providers(settings, meter: SpendMeter, http: httpx.Client | None = None) -> Providers:
     """Stubs when settings.offline; otherwise the real clients. A real client with no key raises
     ProviderUnavailable when called, so the service still starts and degrades."""
+    if not settings.offline:
+        require_models(settings)    # before any client exists: a missing model name is an error, never a default
     if settings.offline:
         return Providers(StubEmbedder(meter, settings.voyage_dim), StubJev(meter), StubHaiku(meter), meter, True)
     owned = http is None

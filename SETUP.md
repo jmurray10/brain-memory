@@ -82,11 +82,17 @@ Or from the terminal, with the key from step 4:
 
 ## 6. Go live
 
-Open `.env` in a text editor, add your two provider keys, and change the trial line:
+Open `.env` in a text editor, add your two provider keys and the three model names, and change the trial line:
 
     TYPESAFE_API_KEY=...
     VOYAGE_API_KEY=...
+    TYPESAFE_MODEL=jev-1.13.0
+    VOYAGE_MODEL=voyage-4-lite
+    ANSWER_MODEL=claude-haiku-5-5
     BRAIN_OFFLINE=0
+
+The three model names are required when `BRAIN_OFFLINE=0`. There is no default in code: a missing one stops the
+service at start with an error that names the variable. The values above are the ones the measured results used.
 
 What you saved in trial mode was indexed by the stand-ins, so begin real use with a fresh database:
 

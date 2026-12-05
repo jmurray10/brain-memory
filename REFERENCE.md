@@ -116,7 +116,9 @@ while the code default stays off so that a change of behaviour is always a choic
 | `BRAIN_ACCOUNT_CAP_USD` | unset | Each account's own cap per day inside the cap above. Set it before a second account exists |
 | `BRAIN_RATE_PER_MIN` | 120 | Requests a minute per account and key |
 | `BRAIN_DB_POOL_MAX` | 10 | Request connections per API process |
-| `TYPESAFE_MODEL` | `jev-1.13.0` | The Jev model |
+| `TYPESAFE_MODEL` | none, required | The Jev model pin. Required unless `BRAIN_OFFLINE=1`. No default in code |
+| `VOYAGE_MODEL` | none, required | The embedding model (1,024 dimensions). Required unless `BRAIN_OFFLINE=1` |
+| `ANSWER_MODEL` | none, required | The small model behind `/v1/answer`. Required unless `BRAIN_OFFLINE=1` |
 | `BRAIN_LOG_LEVEL` | INFO | Logs carry method, path, status, latency, client and request id; never bodies or keys |
 | `BRAIN_FORGET_GRACE_DAYS` | 0 | 0 = archived text is kept until the user erases it; N = the worker erases it after N days |
 | `DECISION_LOG_DAYS` | 0 | 0 = keep every decision-log row; N = delete older rows |
@@ -161,7 +163,7 @@ These did not meet their test and stay off; they are kept so the measurement can
 
 ## Providers and prices
 
-Voyage `voyage-4-lite` (1,024 dimensions) for embeddings and TypeSafe's Jev for every decision. The spend meter
+Voyage (1,024 dimensions) for embeddings and TypeSafe's Jev for every decision. The model names come only from `VOYAGE_MODEL`, `TYPESAFE_MODEL` and `ANSWER_MODEL`; a missing one is an error that names it. The spend meter
 refuses a call that would pass the cap before making it and records real usage after. With `BRAIN_OFFLINE=1` the
 providers are deterministic stubs.
 
