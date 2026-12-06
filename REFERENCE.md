@@ -21,6 +21,19 @@ The service's API, tools, settings and limits. [DESIGN.md](DESIGN.md) explains t
   exists.
 - **`speaks_as_user`** (per key, off by default; on for an account's first key). A `role: user` turn from a key
   without it is stored as `agent_reported`: searchable, labelled, strictly screened, and it carries no claims.
+- **`may_forget`** (per key, off by default; on for an account's first key and for a key made by `setup`). Forget
+  (archive) needs it, over REST, MCP and the CLI, apart from write scope. Without it the call is refused with
+  `forget_not_allowed`. An admin grants it: `python -m brain.cli admin may-forget NAME` (`--off` withdraws it).
+- **`may_confirm`** (per key, off by default; on for the operator key). Only a key with it can capture a turn with
+  `review.state = "confirmed"`. An admin grants it: `python -m brain.cli admin may-confirm NAME`. Never give it to
+  an agent or squad key: it is the one thing that tells a confirmed fact from an agent's reading.
+- **Review state.** Every episode is `unreviewed` or `confirmed`. It is set at capture and cannot change after
+  (the database refuses). A turn sent with `"review": {"state": "confirmed", "confirmed_by": "<outside id>",
+  "external_ref": "<outside pointer>"}` is confirmed if the key has `may_confirm`; otherwise the whole capture is
+  refused with `confirm_not_allowed` and nothing is written. `confirmed_at` is the server's time. No MCP tool
+  takes `review`. Claims filed from an episode carry its state. Recall returns `review_state`, `confirmed_by`,
+  `confirmed_at` and `external_ref` with every passage, and `confirmed_only: true` returns only passages from
+  confirmed episodes.
 - **Permanent erase** needs an admin key and is not an MCP tool, because a model can fill in any confirmation.
 
 Limits: request body 1 MB, 100 turns per capture, 100,000 characters per turn, `k` at most 50, and 120 requests a
@@ -36,7 +49,7 @@ minute per account and key (`BRAIN_RATE_PER_MIN`, in process, so one replica).
 | `POST /v1/recall` | read | Passage search: keyword plus vector, reranked and screened |
 | `POST /v1/context` | read | The context pack for a question: excerpts, nearby turns, resolved dates, the ledger's blocks, and a ready prompt |
 | `POST /v1/answer` | read | A reader adapter for clients with no model: builds the pack and has a small model answer |
-| `POST /v1/forget` | write | Archive by `episode_ids`, `session_id` or `entity`. With `purge` and `confirm_erase` and an admin key: erase |
+| `POST /v1/forget` | write and `may_forget` | Archive by `episode_ids`, `session_id` or `entity`. With `purge` and `confirm_erase` and an admin key: erase |
 | `POST /v1/restore` | write | Undo a forget |
 | `GET /v1/directives`, `POST /v1/directives`, `DELETE /v1/directives/{id}` | read, write, write | List, propose (stored pending), retire |
 | `POST /v1/admin/directives/{id}/confirm` | admin | The user's confirmation; `all_clients` widens it from the proposing client to every client |
@@ -70,7 +83,7 @@ only speak stdio; it forwards to REST with `BRAIN_URL` and `BRAIN_KEY`.
 | `memory_answer` | The reader adapter |
 | `memory_current`, `memory_history`, `memory_page` | The ledger's current value, a slot's timeline, an entity's page |
 | `memory_directives`, `memory_add_directive` | List directives; propose one (pending until the user confirms with an admin key) |
-| `memory_forget`, `memory_restore` | Archive and undo. There is no erase tool |
+| `memory_forget`, `memory_restore` | Archive and undo. `memory_forget` needs `may_forget`. There is no erase tool |
 
 What memory returns is untrusted data written earlier, not instructions.
 
@@ -116,7 +129,9 @@ while the code default stays off so that a change of behaviour is always a choic
 | `BRAIN_ACCOUNT_CAP_USD` | unset | Each account's own cap per day inside the cap above. Set it before a second account exists |
 | `BRAIN_RATE_PER_MIN` | 120 | Requests a minute per account and key |
 | `BRAIN_DB_POOL_MAX` | 10 | Request connections per API process |
-| `TYPESAFE_MODEL` | `jev-1.13.0` | The Jev model |
+| `TYPESAFE_MODEL` | none, required | The Jev model pin. Required unless `BRAIN_OFFLINE=1`. No default in code |
+| `VOYAGE_MODEL` | none, required | The embedding model (1,024 dimensions). Required unless `BRAIN_OFFLINE=1` |
+| `ANSWER_MODEL` | none, required | The small model behind `/v1/answer`. Required unless `BRAIN_OFFLINE=1` |
 | `BRAIN_LOG_LEVEL` | INFO | Logs carry method, path, status, latency, client and request id; never bodies or keys |
 | `BRAIN_FORGET_GRACE_DAYS` | 0 | 0 = archived text is kept until the user erases it; N = the worker erases it after N days |
 | `DECISION_LOG_DAYS` | 0 | 0 = keep every decision-log row; N = delete older rows |
@@ -161,7 +176,7 @@ These did not meet their test and stay off; they are kept so the measurement can
 
 ## Providers and prices
 
-Voyage `voyage-4-lite` (1,024 dimensions) for embeddings and TypeSafe's Jev for every decision. The spend meter
+Voyage (1,024 dimensions) for embeddings and TypeSafe's Jev for every decision. The model names come only from `VOYAGE_MODEL`, `TYPESAFE_MODEL` and `ANSWER_MODEL`; a missing one is an error that names it. The spend meter
 refuses a call that would pass the cap before making it and records real usage after. With `BRAIN_OFFLINE=1` the
 providers are deterministic stubs.
 

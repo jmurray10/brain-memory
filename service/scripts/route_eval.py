@@ -212,6 +212,8 @@ def main() -> int:
         from brain.settings import load
         from brain.spend import MemorySpendStore, SpendMeter
         s = load()
+        if not s.jev_model:
+            sys.exit("model name not set: TYPESAFE_MODEL (model names come only from the environment)")
         if not s.jev_key:
             sys.exit("no Jev key")
         meter = SpendMeter(MemorySpendStore(), args.cap)

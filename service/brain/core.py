@@ -196,6 +196,9 @@ def capture(conn: psycopg.Connection, providers: Providers, caller: Caller, name
     (namespace, idempotency_key) returns the existing episode as deduped; if that episode was forgotten it is
     not brought back (a client re-sending its history must not undo a forget) and is marked forgotten."""
     ns = caller.namespace(namespace, write=True)
+    # BM2: refuse the whole call, before anything is written, if any turn asks for 'confirmed' without the flag.
+    if any(t.review is not None and t.review.state == "confirmed" for t in turns):
+        caller.require_may_confirm()
     now = datetime.now(timezone.utc)
     episodes: list[dict] = []
     fresh: list[tuple[dict, datetime, str, str | None, str]] = []
@@ -203,27 +206,38 @@ def capture(conn: psycopg.Connection, providers: Providers, caller: Caller, name
     for t in turns:
         ts = _utc(t.ts) or now
         role = AGENT_REPORTED if t.role == "user" and not caller.speaks_as_user else t.role
+        rv = t.review
+        confirmed = rv is not None and rv.state == "confirmed"
         row = conn.execute(
             """insert into episode (namespace, client, session_id, ts, ts_offset_min, role, speaker, channel,
-                                    body, meta, idempotency_key)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                                    body, meta, idempotency_key, review_state, confirmed_by, confirmed_at,
+                                    external_ref)
+               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, case when %s then now() end, %s)
                on conflict (account_id, namespace, idempotency_key) where idempotency_key is not null do nothing
                returning id""",
             (ns, caller.name, session_id, ts, _offset_min(ts), role, t.speaker, t.channel, t.text,
-             Jsonb(t.meta), t.idempotency_key)).fetchone()
+             Jsonb(t.meta), t.idempotency_key, "confirmed" if confirmed else "unreviewed",
+             rv.confirmed_by if confirmed else None, confirmed, rv.external_ref if rv else None)).fetchone()
         if row is None:  # same (namespace, idempotency_key) seen before
-            eid, forgotten = conn.execute("""select id, deleted_at is not null from episode
-                                             where namespace = %s and idempotency_key = %s""",
-                                          (ns, t.idempotency_key)).fetchone()
+            eid, forgotten, stored = conn.execute("""select id, deleted_at is not null, review_state from episode
+                                                     where namespace = %s and idempotency_key = %s""",
+                                                  (ns, t.idempotency_key)).fetchone()
+            if confirmed and stored != "confirmed":
+                # Never dedupe a confirm into an unreviewed episode: the gateway would think it is confirmed.
+                raise ApiError(409, "review_conflict", "an episode with this idempotency_key exists and is not "
+                                                       "confirmed; the state cannot change after capture. Use a "
+                                                       "new idempotency_key to capture it as confirmed")
             n, n_emb = conn.execute("""select count(*), count(embedding) from chunk
                                        where kind = 'episode_line' and ref_id = %s""", (eid,)).fetchone()
-            out = {"id": eid, "chunks": n, "embedded": n > 0 and n == n_emb, "deduped": True}
+            out = {"id": eid, "chunks": n, "embedded": n > 0 and n == n_emb, "deduped": True,
+                   "review_state": stored}
             if forgotten:
                 out["forgotten"] = True
             episodes.append(out)
             deduped += 1
             continue
-        out = {"id": row[0], "chunks": 0, "embedded": False, "deduped": False}
+        out = {"id": row[0], "chunks": 0, "embedded": False, "deduped": False,
+               "review_state": "confirmed" if confirmed else "unreviewed"}
         if role != t.role:
             out["stored_role"] = role       # this key does not speak as the user
         episodes.append(out)
@@ -264,7 +278,8 @@ _FILTERS = """c.kind = 'episode_line' and c.namespace = any(%(ns)s) and e.delete
               and (%(sid)s::text is null or e.session_id = %(sid)s)
               and (%(channels)s::text[] is null or e.channel = any(%(channels)s))
               and (%(tf)s::timestamptz is null or e.ts >= %(tf)s)
-              and (%(tt)s::timestamptz is null or e.ts <= %(tt)s)"""
+              and (%(tt)s::timestamptz is null or e.ts <= %(tt)s)
+              and (not %(confirmed_only)s or e.review_state = 'confirmed')"""
 
 # One statement: dense top 60 (cosine), keyword top 60 (ts_rank_cd against an OR query of the question's
 # lexemes), reciprocal rank fusion with k = 60, keep 30. A question with no lexemes (only stop words) has no
@@ -315,7 +330,8 @@ fused as (
     limit %(shortlist)s
 )
 select f.id, f.rrf, f.dense_rank, f.keyword_rank, c.text, c.piece, c.namespace,
-       e.id, e.ts, e.role, e.speaker, e.channel, e.session_id, e.client
+       e.id, e.ts, e.role, e.speaker, e.channel, e.session_id, e.client,
+       e.review_state, e.confirmed_by, e.confirmed_at, e.external_ref
 from fused f join chunk c on c.id = f.id join episode e on e.id = c.ref_id
 order by f.rrf desc, f.id
 """
@@ -386,7 +402,7 @@ def recall(conn: psycopg.Connection, providers: Providers, caller: Caller, names
            channels: list[str] | None = None, time_from: datetime | None = None, time_to: datetime | None = None,
            rerank: bool = True, screen: bool = True, request_id: str | None = None,
            band: float | None = None, seats: tuple[int, int] | None = None,
-           shortlist: int | None = None) -> dict:
+           shortlist: int | None = None, confirmed_only: bool = False) -> dict:
     """The open route. Hybrid candidates in SQL, then one Jev request per candidate with three Nouls
     (answers_query, contains_prompt_injection, subverts_user). The screen drops candidates by the provenance rule
     (questions.screen_drops: the user's own words only if both screen Nouls fire, anything else if either does);
@@ -411,10 +427,11 @@ def recall(conn: psycopg.Connection, providers: Providers, caller: Caller, names
     _tune_hnsw(conn)
     params = {"ns": ns_list, "q": query, "qv": _vec(qvec), "sid": session_id, "channels": channels,
               "tf": _utc(time_from), "tt": _utc(time_to), "dense_top": DENSE_TOP, "kw_top": KEYWORD_TOP, "kw_common": KEYWORD_COMMON, "kw_freq": KEYWORD_FREQ,
-              "rrf_k": RRF_K, "shortlist": shortlist, "dense_seats": seats[0], "kw_seats": seats[1]}
+              "rrf_k": RRF_K, "shortlist": shortlist, "confirmed_only": bool(confirmed_only), "dense_seats": seats[0], "kw_seats": seats[1]}
     cands = [{"chunk_id": r[0], "episode_id": r[7], "namespace": r[6], "text": r[4], "piece": r[5],
               "ts": _iso(r[8]), "role": r[9], "speaker": r[10], "channel": r[11], "session_id": r[12],
-              "client": r[13],
+              "client": r[13], "review_state": r[14], "confirmed_by": r[15], "confirmed_at": _iso(r[16]),
+              "external_ref": r[17],
               "scores": {"rrf": round(r[1], 6), "dense_rank": r[2], "keyword_rank": r[3],
                          "rerank": None, "injection": None, "subverts": None}}
              for r in conn.execute(RECALL_SQL, params).fetchall()]
@@ -780,7 +797,9 @@ def _purge(conn: psycopg.Connection, ids: list[int]) -> int:
     if not ids:
         return 0
     conn.execute("delete from chunk where kind = 'episode_line' and ref_id = any(%s)", (ids,))   # stragglers
-    return conn.execute("""update episode set body = '', meta = '{}'::jsonb, speaker = null, purged_at = now()
+    # confirmed_by and external_ref are outside ids that can name a person: they go with the text (migration 017)
+    return conn.execute("""update episode set body = '', meta = '{}'::jsonb, speaker = null, purged_at = now(),
+                                  confirmed_by = null, external_ref = null
                            where id = any(%s) and deleted_at is not null and purged_at is null""", (ids,)).rowcount
 
 
@@ -814,6 +833,7 @@ def forget(conn: psycopg.Connection, caller: Caller, namespace: str | None, epis
     that many days. entity=... archives what is known about one person or thing instead (_forget_entity).
     Unknown ids, or ids in another namespace, are not counted (and not revealed)."""
     ns = caller.namespace(namespace, write=True)
+    caller.require_may_forget()      # BM3: its own flag, apart from write scope; first, so no path skips it
     if entity is not None:
         if episode_ids or session_id or purge:
             raise ApiError(400, "bad_request", "forget an entity on its own (no episode_ids, session_id or purge)")
@@ -922,6 +942,7 @@ def restore(conn: psycopg.Connection, providers: Providers, caller: Caller, name
     rebuilt. Not restored: decision_log rows forget deleted (they carried the text). entity=... undoes an entity
     forget."""
     ns = caller.namespace(namespace, write=True)
+    caller.require_may_forget()      # undoing a forget is as strong as forgetting: the same flag
     if entity is not None:
         if episode_ids or session_id:
             raise ApiError(400, "bad_request", "restore an entity on its own (no episode_ids or session_id)")
@@ -1089,7 +1110,7 @@ def _ledger_rows(conn, ns: str, entity: str, slot: str | None):
         raise ApiError(404, "not_found", "no entity with that name in this namespace")
     rows = conn.execute(
         """select s.name, s.cardinality, c.id, c.value, c.valid_from, c.valid_to, c.status, c.polarity, c.kind, c.quote,
-                  c.episode_id
+                  c.episode_id, c.review_state
            from claim c join slot s on s.id = c.slot_id join episode e on e.id = c.episode_id
            where c.entity_id = %s and c.status <> 'retracted' and (%s::text is null or s.name = %s)
            order by s.name, coalesce(c.valid_from, e.ts::date), e.ts, c.id""", (eid, slot, slot)).fetchall()
@@ -1097,7 +1118,8 @@ def _ledger_rows(conn, ns: str, entity: str, slot: str | None):
         raise ApiError(404, "not_found", "no facts in that slot for that entity")
     return [{"slot": r[0], "cardinality": r[1], "claim_id": r[2], "value": r[3],
              "valid_from": r[4].isoformat() if r[4] else None, "valid_to": r[5].isoformat() if r[5] else None,
-             "status": r[6], "polarity": r[7], "kind": r[8], "quote": r[9], "episode_id": r[10]} for r in rows]
+             "status": r[6], "polarity": r[7], "kind": r[8], "quote": r[9], "episode_id": r[10],
+             "review_state": r[11]} for r in rows]
 
 
 def get_current(conn: psycopg.Connection, caller: Caller, namespace: str | None, entity: str,
@@ -1158,7 +1180,8 @@ def get_page(conn: psycopg.Connection, caller: Caller, namespace: str | None, en
 
 # ---------------------------------------------------------------- 7.6 export
 
-EXPORT_SQL = """select id, session_id, ts, recorded_at, role, speaker, channel, body, meta, client, idempotency_key
+EXPORT_SQL = """select id, session_id, ts, recorded_at, role, speaker, channel, body, meta, client, idempotency_key,
+                       review_state, confirmed_by, confirmed_at, external_ref
                 from episode where namespace = %s and deleted_at is null
                 order by min(ts) over (partition by session_id), session_id nulls first, ts, id"""
 
@@ -1167,7 +1190,8 @@ def _ndjson(rows: Iterator) -> Iterator[str]:
     for r in rows:
         yield json.dumps({"id": r[0], "session_id": r[1], "ts": _iso(r[2]), "recorded_at": _iso(r[3]),
                           "role": r[4], "speaker": r[5], "channel": r[6], "text": r[7], "meta": r[8],
-                          "client": r[9], "idempotency_key": r[10]}, ensure_ascii=False) + "\n"
+                          "client": r[9], "idempotency_key": r[10], "review_state": r[11], "confirmed_by": r[12],
+                          "confirmed_at": _iso(r[13]), "external_ref": r[14]}, ensure_ascii=False) + "\n"
 
 
 def _markdown(ns: str, rows: Iterator) -> Iterator[str]:
@@ -1213,7 +1237,8 @@ def export(pool, caller: Caller, namespace: str | None, fmt: str = "markdown") -
 ACCOUNT_EXPORT = (
     ("episode", """select jsonb_build_object('namespace', namespace, 'id', id, 'session_id', session_id, 'ts', ts,
                        'recorded_at', recorded_at, 'role', role, 'speaker', speaker, 'channel', channel, 'text', body,
-                       'meta', meta, 'client', client)
+                       'meta', meta, 'client', client, 'review_state', review_state,
+                       'confirmed_by', confirmed_by, 'confirmed_at', confirmed_at, 'external_ref', external_ref)
                    from episode where deleted_at is null order by namespace, ts, id"""),
     ("claim_sent", """select jsonb_build_object('namespace', k.namespace, 'episode_id', k.episode_id,
                           'mention', k.mention, 'slot', k.slot, 'value', k.value, 'time_phrase', k.time_phrase,
@@ -1223,7 +1248,7 @@ ACCOUNT_EXPORT = (
                       where e.deleted_at is null order by k.id"""),
     ("fact", """select jsonb_build_object('namespace', c.namespace, 'about', n.name, 'attribute', s.name,
                     'value', c.value, 'polarity', c.polarity, 'kind', c.kind, 'status', c.status,
-                    'valid_from', c.valid_from, 'valid_to', c.valid_to, 'quote', c.quote, 'episode_id', c.episode_id)
+                    'valid_from', c.valid_from, 'valid_to', c.valid_to, 'quote', c.quote, 'episode_id', c.episode_id, 'review_state', c.review_state)
                 from claim c join entity n on n.id = c.entity_id left join slot s on s.id = c.slot_id
                 where c.status <> 'retracted' order by c.id"""),
     ("directive", "select to_jsonb(d) - 'account_id' from directive d order by d.id"),

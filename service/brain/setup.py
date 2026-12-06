@@ -137,7 +137,8 @@ def add_to_desktop(cfg_path: Path, entry: dict, name: str = "brain") -> Path | N
 def connect(client: BrainClient, name: str, namespace: str) -> str:
     """Create a client key that reads and writes one namespace and speaks as the user. Returns the key."""
     made = client.create_client({"name": name, "read_ns": [namespace], "write_ns": [namespace],
-                                 "default_ns": namespace, "is_admin": False, "account": None, "speaks_as_user": True})
+                                 "default_ns": namespace, "is_admin": False, "account": None, "speaks_as_user": True,
+                                 "may_forget": True})
     return made["key"]
 
 

@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.routing import Route
 
 from . import __version__, accounts, core
-from .auth import Caller, authenticate, create_client, list_clients, revoke_client, set_speaks_as_user
+from .auth import Caller, authenticate, create_client, list_clients, revoke_client, set_flag, set_speaks_as_user
 from .db import make_pool, migrate, tenant
 from .errors import ApiError, install as install_errors
 from .mcp_server import LocalBackend, McpGate, build_server, http_app
@@ -154,7 +154,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with tenant(p, c.account_id) as conn:
             return logged(request, core.recall(
                 conn, prov, c, body.namespace, body.query, body.k, body.namespaces, body.session_id,
-                body.channels, body.time_from, body.time_to, body.rerank, body.screen, rid(request)))
+                body.channels, body.time_from, body.time_to, body.rerank, body.screen, rid(request),
+                confirmed_only=body.confirmed_only))
 
     @app.post("/v1/answer")
     def answer(body: AnswerIn, request: Request, c: Caller = Depends(caller), p=Depends(pool),
@@ -281,7 +282,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             acct = target_account(conn, c, body.account)
         with tenant(p, acct) as conn:
             client, key = create_client(conn, acct, body.name, body.read_ns, body.write_ns, body.default_ns,
-                                        body.is_admin, body.speaks_as_user)
+                                        body.is_admin, body.speaks_as_user, body.may_confirm, body.may_forget)
         return {"client": client, "key": key, "note": "Store this key now; it is not shown again.",
                 "request_id": rid(request)}
 
@@ -308,6 +309,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             acct = target_account(conn, c, account)
         with tenant(p, acct) as conn:
             return {"client": set_speaks_as_user(conn, acct, name, allow), "request_id": rid(request)}
+
+    @app.post("/v1/admin/clients/{name}/may-forget")
+    def admin_may_forget(name: str, request: Request, allow: bool = True, account: str | None = None,
+                         c: Caller = Depends(admin), p=Depends(pool)):
+        with p.connection() as conn:
+            acct = target_account(conn, c, account)
+        with tenant(p, acct) as conn:
+            return {"client": set_flag(conn, acct, name, "may_forget", allow), "request_id": rid(request)}
+
+    @app.post("/v1/admin/clients/{name}/may-confirm")
+    def admin_may_confirm(name: str, request: Request, allow: bool = True, account: str | None = None,
+                          c: Caller = Depends(admin), p=Depends(pool)):
+        """Never grant this to an agent or squad key: it lets the key mark an episode confirmed."""
+        with p.connection() as conn:
+            acct = target_account(conn, c, account)
+        with tenant(p, acct) as conn:
+            return {"client": set_flag(conn, acct, name, "may_confirm", allow), "request_id": rid(request)}
 
     @app.post("/v1/admin/clients/{name}/revoke")
     def admin_revoke_client(name: str, request: Request, account: str | None = None, c: Caller = Depends(admin),

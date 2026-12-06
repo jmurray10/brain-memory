@@ -25,7 +25,7 @@ is four things:
 | Part | What it does |
 | --- | --- |
 | **[TypeSafe Jev](https://docs.typesafe.ai)** | Every judgment. Jev is not a generative model: it answers typed questions (yes or no with a probability, pick one of these, score against a rubric). Thresholds are set in code and every decision is logged. |
-| **[Voyage](https://docs.voyageai.com) embeddings** | Meaning search. `voyage-4-lite` turns every stored line and every question into a 1,024-number vector, kept in pgvector. |
+| **[Voyage](https://docs.voyageai.com) embeddings** | Meaning search. The model named in `VOYAGE_MODEL` (`voyage-4-lite` in the measured results) turns every stored line and every question into a 1,024-number vector, kept in pgvector. |
 | **Code** | Everything that can be computed: date arithmetic, counting, what replaced what, rendering pages, building the context pack. |
 | **Postgres with pgvector** | The store: turns, claims, the ledger, vectors, a keyword index, and a log of every decision. |
 
@@ -146,8 +146,8 @@ with no keys at all, set `BRAIN_OFFLINE=1`: both providers become deterministic 
 
 The last command shows the key once, the line that connects Claude Code, and the block to paste into Claude
 Desktop's config. Nothing needs scheduling: Compose runs the write path every ten minutes and the nightly pass
-once a day. For real answers put `TYPESAFE_API_KEY` and `VOYAGE_API_KEY` in `service/.env` and set
-`BRAIN_OFFLINE=0`. [SETUP.md](SETUP.md) walks through every step.
+once a day. For real answers put `TYPESAFE_API_KEY` and `VOYAGE_API_KEY` in `service/.env`, add `TYPESAFE_MODEL`, `VOYAGE_MODEL` and
+`ANSWER_MODEL` (no defaults in code), and set `BRAIN_OFFLINE=0`. [SETUP.md](SETUP.md) walks through every step.
 
 **Or run it without Docker**, against your own Postgres:
 

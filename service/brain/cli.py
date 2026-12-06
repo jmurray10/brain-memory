@@ -84,7 +84,7 @@ def show_recall(out: dict) -> None:
     for it in items:
         s = it.get("scores", {})
         score = f"rerank {s['rerank']:.2f}" if s.get("rerank") is not None else f"rrf {s.get('rrf', 0):.4f}"
-        print(f"[chunk {it['chunk_id']} / episode {it['episode_id']}] {score}")
+        print(f"[chunk {it['chunk_id']} / episode {it['episode_id']}] {score} {it.get('review_state', '')}")
         print(f"  {_short(it['text'], 400)}")
     flags = []
     if out.get("degraded"):
@@ -154,7 +154,8 @@ def show_status(out: dict) -> None:
 def show_client(out: dict) -> None:
     c = out.get("client", {})
     print(f"client {c.get('name')}: read {c.get('read_ns')}, write {c.get('write_ns')}, "
-          f"default {c.get('default_ns')}, admin {c.get('is_admin')}"
+          f"default {c.get('default_ns')}, admin {c.get('is_admin')}, may_forget {c.get('may_forget')}, "
+          f"may_confirm {c.get('may_confirm')}"
           + (f", revoked {c['revoked_at']}" if c.get("revoked_at") else ""))
     if out.get("key"):
         print(f"key (shown once, store it now): {out['key']}")
@@ -238,7 +239,7 @@ def cmd_capture(c: BrainClient, args) -> dict:
 def cmd_recall(c: BrainClient, args) -> dict:
     return c.recall({"namespace": args.namespace, "query": " ".join(args.query), "k": args.k,
                      "session_id": args.session, "time_from": args.time_from, "time_to": args.time_to,
-                     "rerank": not args.no_rerank})
+                     "rerank": not args.no_rerank, "confirmed_only": args.confirmed_only})
 
 
 def cmd_answer(c: BrainClient, args) -> dict:
@@ -291,9 +292,12 @@ def cmd_admin(c: BrainClient, args) -> dict:
     if args.admin_cmd == "create-client":
         return c.create_client({"name": args.name, "read_ns": args.read or [], "write_ns": args.write or [],
                                 "default_ns": args.default, "is_admin": args.is_admin, "account": args.account,
-                                "speaks_as_user": args.speaks_as_user})
+                                "speaks_as_user": args.speaks_as_user, "may_confirm": args.may_confirm,
+                                "may_forget": args.may_forget})
     if args.admin_cmd == "speaks-as-user":
         return c.set_speaks_as_user(args.name, not args.off, args.account)
+    if args.admin_cmd in ("may-forget", "may-confirm"):
+        return c.set_flag(args.name, args.admin_cmd.replace("-", "_"), not args.off, args.account)
     if args.admin_cmd == "confirm-directive":
         return c.confirm_directive(args.id, args.namespace, args.all_clients)
     if args.admin_cmd == "list":
@@ -318,7 +322,7 @@ SHOW: dict[str, Callable[[dict], None]] = {
     "capture": show_capture, "recall": show_recall, "answer": show_answer, "forget": show_forget,
     "session-start": show_session_start, "status": show_status,
     "create-client": show_client, "list": show_clients, "revoke": show_client, "spend": show_spend,
-    "speaks-as-user": show_client, "confirm-directive": show_one_directive,
+    "speaks-as-user": show_client, "may-forget": show_client, "may-confirm": show_client, "confirm-directive": show_one_directive,
     "restore": show_restore, "create-account": show_account, "accounts": show_accounts,
     "disable-account": show_account, "enable-account": show_account,
 }
@@ -355,6 +359,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--from", dest="time_from", help="ISO 8601")
     sp.add_argument("--to", dest="time_to", help="ISO 8601")
     sp.add_argument("--no-rerank", action="store_true")
+    sp.add_argument("--confirmed-only", action="store_true", help="only passages from episodes captured as confirmed")
     ns(sp)
     sp.set_defaults(fn=cmd_recall)
 
@@ -405,7 +410,18 @@ def build_parser() -> argparse.ArgumentParser:
     a.add_argument("--admin", dest="is_admin", action="store_true")
     a.add_argument("--speaks-as-user", action="store_true",
                    help="this client's role=user turns are the user's own words (default: stored as agent_reported)")
+    a.add_argument("--may-forget", action="store_true", help="this client may forget (archive) memory")
+    a.add_argument("--may-confirm", action="store_true",
+                   help="this client may capture episodes as confirmed. Never for an agent or squad key")
     a.add_argument("--account", help="operator: create the key in this account")
+    a = asub.add_parser("may-forget", help="let a client forget (archive) memory; --off withdraws it")
+    a.add_argument("name")
+    a.add_argument("--off", action="store_true")
+    a.add_argument("--account")
+    a = asub.add_parser("may-confirm", help="let a client capture episodes as confirmed. Never an agent key")
+    a.add_argument("name")
+    a.add_argument("--off", action="store_true")
+    a.add_argument("--account")
     a = asub.add_parser("list")
     a.add_argument("--account", help="operator: list this account's keys")
     a = asub.add_parser("revoke")

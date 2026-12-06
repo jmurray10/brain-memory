@@ -276,7 +276,8 @@ def _reader_mock(stop="end_turn", text=" Seven. "):
     return httpx.Client(transport=httpx.MockTransport(handle)), seen
 
 
-def test_readers_send_each_model_its_own_thinking_off_setting_and_price():
+def test_readers_send_each_model_its_own_thinking_off_setting_and_price(monkeypatch):
+    monkeypatch.setenv("ANSWER_MODEL", "claude-haiku-5-5")      # the haiku reader takes its model from the environment
     import readers
     from brain.spend import MemorySpendStore, SpendMeter
     http, seen = _reader_mock()
