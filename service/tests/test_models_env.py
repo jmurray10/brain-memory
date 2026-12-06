@@ -69,3 +69,27 @@ def test_empty_value_counts_as_missing(clean_env):
 def test_offline_needs_no_names(clean_env):
     p = make_providers(dataclasses.replace(_base(), offline=True), _meter())
     assert p.offline
+
+
+def test_require_models_can_ask_for_only_the_names_a_script_uses():
+    only = _base(answer_model="m")
+    st.require_models(only, only=("ANSWER_MODEL",))              # the other two are not needed
+    with pytest.raises(RuntimeError, match="TYPESAFE_MODEL"):
+        st.require_models(only, only=("TYPESAFE_MODEL",))
+
+
+def test_a_haiku_reader_takes_its_model_from_the_environment_and_fails_loudly(clean_env):
+    import readers
+    meter = _meter()
+    with pytest.raises(RuntimeError, match="ANSWER_MODEL"):
+        readers.Reader("haiku", meter, "k")
+    clean_env.setenv("ANSWER_MODEL", "env-answer-model")
+    assert readers.Reader("haiku", meter, "k").model == "env-answer-model"
+    assert readers.Reader("sonnet", meter, "k").model == "claude-sonnet-5-5"    # not the service's pin
+
+
+def test_the_eval_scripts_name_no_service_model_in_code():
+    from pathlib import Path
+    for f in ("readers.py", "claims_eval.py", "no_memory_eval.py"):
+        text = (Path(__file__).resolve().parents[1] / "scripts" / f).read_text()
+        assert "claude-haiku" not in text, f

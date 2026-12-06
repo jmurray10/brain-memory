@@ -61,9 +61,10 @@ class Settings:
 MODEL_VARS = (("VOYAGE_MODEL", "voyage_model"), ("TYPESAFE_MODEL", "jev_model"), ("ANSWER_MODEL", "answer_model"))
 
 
-def require_models(settings: "Settings") -> None:
-    """Raise a clear error naming each model variable that is not set. No default is ever supplied."""
-    missing = [var for var, attr in MODEL_VARS if not getattr(settings, attr)]
+def require_models(settings: "Settings", only: tuple[str, ...] | None = None) -> None:
+    """Raise a clear error naming each model variable that is not set. No default is ever supplied. `only` limits
+    the check to the named variables, for a script that uses just one of them."""
+    missing = [var for var, attr in MODEL_VARS if (only is None or var in only) and not getattr(settings, attr)]
     if missing:
         raise RuntimeError("model name not set: " + ", ".join(missing) + ". Model names come only from the "
                            "environment; there is no default in code. Set each one in .env or the service variables.")
