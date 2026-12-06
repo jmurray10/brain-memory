@@ -274,7 +274,7 @@ def main() -> int:
               "subset_sha256": hashlib.sha256(subset.read_bytes()).hexdigest(), "questions": len(qs),
               "git_head": git_head(), "code": code_hashes(), "estimate": est, "cap_usd": args.cap,
               "recall": {"k": SHORTLIST, "pack_keep": KEEP, "pack_budget_tokens": BUDGET},
-              "models": {"voyage": "voyage-4-lite", "jev": os.environ.get("TYPESAFE_MODEL", "jev-1.13.0")},
+              "models": {"voyage": os.environ["VOYAGE_MODEL"], "jev": os.environ["TYPESAFE_MODEL"]},
               "iso_reference": ISO, "tolerance": TOL, "started": stamp}
     (run_dir / "config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
 

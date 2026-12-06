@@ -213,7 +213,7 @@ def main() -> int:
     from brain.db import make_pool, migrate, tenant
     from brain.providers import ProviderError, make_providers
     from brain.schemas import ClaimIn, TurnIn
-    from brain.settings import load
+    from brain.settings import load, require_models
     from brain.spend import PgSpendStore, SpendMeter
 
     items = sample(split)
@@ -227,6 +227,7 @@ def main() -> int:
     pool = make_pool(url, max_size=4)
     meter = SpendMeter(PgSpendStore(make_pool(url, max_size=2)), PIPELINE_CAP)
     st = load()
+    require_models(st)            # fail loudly before any spend if a model name is not set
     prov = make_providers(st, meter)
     try:
         prov.jev.ask({"text": "We moved last spring."}, {"q": {"type": "noul", "instructions": "Does the text mention a move?"}})
@@ -337,7 +338,7 @@ def main() -> int:
                "audit_kept": gate, "audit_failures": failures, "by_source": by_src,
                "verify_precision": rate(jd) | {"note": "rate here = share the auditor judged entailed; lower is better"},
                "gate": {"bar": 0.95, "pass": gate["rate"] is not None and gate["rate"] >= 0.95},
-               "client_model": "claude-haiku-5-5",
+               "client_model": st.answer_model,
                "spend_usd": {"client_haiku": round(spend_by.get("haiku", 0.0), 4),
                              "brain_jev_voyage": round(spend_by.get("jev", 0.0) + spend_by.get("voyage", 0.0), 4),
                              "audit": round(auditor.usd, 4)},

@@ -23,10 +23,12 @@ class Settings:
     voyage_key: str | None
     jev_key: str | None
     anthropic_key: str | None
-    voyage_model: str = "voyage-4-lite"
     voyage_dim: int = 1024
-    jev_model: str = "jev-1.13.0"
-    answer_model: str = "claude-haiku-5-5"
+    # Model names come only from the environment (BM1). There is no default in code: a service that is not
+    # offline refuses to start its providers without them (require_models).
+    voyage_model: str | None = None   # VOYAGE_MODEL, the embedding model
+    jev_model: str | None = None      # TYPESAFE_MODEL, the Jev pin
+    answer_model: str | None = None   # ANSWER_MODEL, the small model behind /v1/answer
     provider_retries: int = 3     # retries on 429, 529, 5xx and network errors
     rate_per_min: int = 120       # per key, in process (one replica in v0)
     max_body_bytes: int = 1_000_000
@@ -55,6 +57,18 @@ class Settings:
                 "backup_storage": bool(self.backup_bucket and self.supabase_url and self.supabase_service_key)}
     # each account's own daily cap inside the service's (BRAIN_ACCOUNT_CAP_USD); None: no such cap
     account_cap_usd: float | None = None
+
+MODEL_VARS = (("VOYAGE_MODEL", "voyage_model"), ("TYPESAFE_MODEL", "jev_model"), ("ANSWER_MODEL", "answer_model"))
+
+
+def require_models(settings: "Settings", only: tuple[str, ...] | None = None) -> None:
+    """Raise a clear error naming each model variable that is not set. No default is ever supplied. `only` limits
+    the check to the named variables, for a script that uses just one of them."""
+    missing = [var for var, attr in MODEL_VARS if (only is None or var in only) and not getattr(settings, attr)]
+    if missing:
+        raise RuntimeError("model name not set: " + ", ".join(missing) + ". Model names come only from the "
+                           "environment; there is no default in code. Set each one in .env or the service variables.")
+
 
 def read_env_file(path) -> dict[str, str]:
     """The names a .env file sets, with their values. Comments and blank lines are skipped; quotes are removed."""
@@ -94,7 +108,9 @@ def load() -> Settings:
         voyage_key=_first("VOYAGE_API_KEY", "VOYAGE_API_KEY_NEW"),
         jev_key=_first("TYPESAFE_API_KEY", "JEV_API_KEY"),
         anthropic_key=_first("ANTHROPIC_API_KEY"),
-        jev_model=os.environ.get("TYPESAFE_MODEL", "jev-1.13.0"),
+        voyage_model=_first("VOYAGE_MODEL"),
+        jev_model=_first("TYPESAFE_MODEL"),
+        answer_model=_first("ANSWER_MODEL"),
         rate_per_min=int(os.environ.get("BRAIN_RATE_PER_MIN", "120")),
         write_path_enabled=os.environ.get("WRITE_PATH_ENABLED", "0") == "1",
         forget_grace_days=int(os.environ.get("BRAIN_FORGET_GRACE_DAYS", "0")),

@@ -1154,10 +1154,13 @@ def process(conn, providers, episode_ids: list[int], request_id: str | None = No
         amount, unit = _amount(ctx, c, slot_name0)
         new_id = conn.execute(
             """insert into claim (namespace, entity_id, slot_id, value, value_norm, valid_from, status, confidence,
-                                  quote, episode_id, candidate_id, polarity, time_phrase, tentative, kind, amount, unit)
-               values (%s, %s, %s, %s, %s, %s, 'active', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning id""",
+                                  quote, episode_id, candidate_id, polarity, time_phrase, tentative, kind, amount, unit,
+                                  review_state)
+               values (%s, %s, %s, %s, %s, %s, 'active', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                       (select review_state from episode where id = %s)) returning id""",
             (c["namespace"], entity_id, slot_id, c["value"], _key(c["value"]), vf, c["confidence"], c["quote"],
-             c["episode_id"], c["id"], c["polarity"], c["time_phrase"], tentative, kind, amount, unit)).fetchone()[0]
+             c["episode_id"], c["id"], c["polarity"], c["time_phrase"], tentative, kind, amount, unit,
+             c["episode_id"])).fetchone()[0]
         _relate(ctx, c, slot_id, cardinality, new_id, vf)
         _relate_across(ctx, c, entity_id, slot_id, cardinality, new_id, vf)
         ent =conn.execute("update entity set mentions = mentions + 1, last_seen = greatest(last_seen, %s) "

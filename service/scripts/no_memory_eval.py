@@ -113,7 +113,7 @@ def main() -> int:
 
     from brain.prompts import ANSWER_DEFAULT, ANSWER_MAX_TOKENS, ANSWER_PREFERENCE, answer_style
     from brain.providers import ProviderError, make_providers
-    from brain.settings import load
+    from brain.settings import load, require_models
     from brain.spend import MemorySpendStore, SpendMeter
 
     if bench == "lme":
@@ -129,7 +129,9 @@ def main() -> int:
     print(f"no memory, {bench}: {len(qs)} questions", flush=True)
 
     meter = SpendMeter(MemorySpendStore(), CAP)
-    prov = make_providers(load(), meter)
+    st = load()
+    require_models(st, only=("ANSWER_MODEL",))
+    prov = make_providers(st, meter)
     if prov.offline:
         sys.exit("BRAIN_OFFLINE is set: the stub model answers nothing real")
     try:
@@ -170,7 +172,7 @@ def main() -> int:
     config["hashes"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()[:16]
                         for p in (Path(__file__), SERVICE / "brain" / "prompts.py",
                                   SERVICE.parent / "live-eval" / "prompts.py")}
-    config["answer_model"] = load().answer_model
+    config["answer_model"] = st.answer_model
     run = SERVICE / "runs" / f"no_memory_{bench}_{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     run.mkdir(parents=True)
     (run / "config.json").write_text(json.dumps(config, indent=1), encoding="utf-8")

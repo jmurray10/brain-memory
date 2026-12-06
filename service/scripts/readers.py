@@ -24,11 +24,12 @@ sys.path.insert(0, str(SERVICE))
 
 from brain.providers import (ANTHROPIC_URL, ANTHROPIC_VERSION, Completion, ProviderUnavailable,  # noqa: E402
                              default_http, post_json)
+from brain.settings import load, require_models  # noqa: E402
 from brain.spend import est_tokens  # noqa: E402
 
 OPUS_EXTRA = 2000
 READERS = {
-    "haiku": {"model": "claude-haiku-5-5", "body": {"thinking": {"type": "disabled"}}, "in": 0.10, "out": 0.50},
+    "haiku": {"model": None, "body": {"thinking": {"type": "disabled"}}, "in": 0.10, "out": 0.50},
     "sonnet": {"model": "claude-sonnet-5-5", "body": {"thinking": {"type": "between_tools"}}, "in": 2.00, "out": 10.00},
     "opus": {"model": "claude-opus-5-5", "body": {"output_config": {"effort": "low"}}, "in": 4.00, "out": 20.00,
              "extra_tokens": OPUS_EXTRA},
@@ -49,6 +50,10 @@ class Reader:
             raise ValueError(f"unknown reader {name!r}; one of {sorted(READERS)}")
         self.name, self.meter, self._key = name, meter, key
         self.model = READERS[name]["model"]
+        if self.model is None:        # the haiku reader is the service's answer model: ANSWER_MODEL, never a default
+            settings = load()
+            require_models(settings, only=("ANSWER_MODEL",))
+            self.model = settings.answer_model
         self.http = http or default_http()
         self.max_retries, self.sleep = max_retries, sleep
         self._memo: dict[tuple, Completion] = {}

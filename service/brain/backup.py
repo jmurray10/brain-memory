@@ -49,7 +49,12 @@ TABLES = ("account", "api_client", "directive", "episode", "claim_candidate")   
 # Columns added after a backup was taken come back as NULL from jsonb_populate_record, and a column default does
 # not apply to an explicit NULL. A directive in a backup older than migration 014 was in force, so it loads as
 # confirmed; a key in one never had speaks_as_user.
-LOAD_DEFAULTS = {"directive": {"status": "confirmed"}, "api_client": {"speaks_as_user": False}}
+# Migration 016: a key in an older backup had no flags (it loses forget, as under the migration, unless it was an
+# admin or speaks-as-user key, which the load below cannot see, so an operator grants it again); an episode in one
+# was unreviewed.
+LOAD_DEFAULTS = {"directive": {"status": "confirmed"},
+                 "api_client": {"speaks_as_user": False, "may_confirm": False, "may_forget": False},
+                 "episode": {"review_state": "unreviewed"}}
 
 
 def fill_defaults(table: str, row: dict) -> dict:

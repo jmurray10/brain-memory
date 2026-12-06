@@ -64,6 +64,8 @@ class Caller:
     account: str = OWNER_ACCOUNT
     is_operator: bool = False
     speaks_as_user: bool = False    # may store role=user turns as the user's own words (migration 014)
+    may_confirm: bool = False       # may capture an episode as 'confirmed' (migration 016). Never for an agent key
+    may_forget: bool = False        # may forget (archive) memory; separate from write scope (migration 016)
 
     def can(self, ns: str, write: bool = False) -> bool:
         scopes = self.write_ns if write else self.read_ns
@@ -83,6 +85,16 @@ class Caller:
         if not self.is_admin:
             raise ApiError(403, "forbidden", "admin key required")
 
+    def require_may_forget(self) -> None:
+        if not self.may_forget:
+            raise ApiError(403, "forget_not_allowed", "this key may not forget: it needs the may_forget flag, which "
+                                                     "an admin grants (brain.cli admin may-forget NAME)")
+
+    def require_may_confirm(self) -> None:
+        if not self.may_confirm:
+            raise ApiError(403, "confirm_not_allowed", "this key may not mark an episode confirmed: it needs the "
+                                                      "may_confirm flag, which an admin grants")
+
     def require_operator(self) -> None:
         if not self.is_operator:
             raise ApiError(403, "forbidden", "operator key required")
@@ -94,7 +106,7 @@ class Caller:
 
 
 # The operator key is the user's own key (it is never handed to a model), so it speaks as the user.
-ADMIN_CALLER = Caller(ADMIN_NAME, (ALL,), (ALL,), None, True, None, OWNER_ACCOUNT, True, True)
+ADMIN_CALLER = Caller(ADMIN_NAME, (ALL,), (ALL,), None, True, None, OWNER_ACCOUNT, True, True, True, True)
 
 
 def authenticate(pool, admin_key: str | None, header: str | None) -> Caller:
@@ -113,14 +125,15 @@ def authenticate(pool, admin_key: str | None, header: str | None) -> Caller:
             row = c.execute("select id from brain.account where name = %s", (OWNER_ACCOUNT,)).fetchone()
             return replace(ADMIN_CALLER, account_id=row[0] if row else None)
         row = c.execute("""select k.name, k.read_ns, k.write_ns, k.default_ns, k.is_admin, a.id, a.name, a.disabled_at,
-                                  k.speaks_as_user
+                                  k.speaks_as_user, k.may_confirm, k.may_forget
                            from brain.api_client k join brain.account a on a.id = k.account_id
                            where k.key_hash = %s and k.revoked_at is null""", (hash_key(token),)).fetchone()
     if row is None:
         raise ApiError(401, "unauthorized", "invalid or revoked key", {"WWW-Authenticate": "Bearer"})
     if row[7] is not None:
         raise ApiError(403, "account_disabled", "this account is disabled")
-    return Caller(row[0], tuple(row[1]), tuple(row[2]), row[3], bool(row[4]), row[5], row[6], False, bool(row[8]))
+    return Caller(row[0], tuple(row[1]), tuple(row[2]), row[3], bool(row[4]), row[5], row[6], False, bool(row[8]),
+                  bool(row[9]), bool(row[10]))
 
 
 # ---------------------------------------------------------------- admin: client keys
@@ -138,18 +151,20 @@ def _scopes(values: list[str], label: str) -> list[str]:
 def _client_row(r) -> dict:
     return {"name": r[0], "read_ns": list(r[1]), "write_ns": list(r[2]), "default_ns": r[3], "is_admin": r[4],
             "created_at": r[5].isoformat(), "revoked_at": r[6].isoformat() if r[6] else None,
-            "speaks_as_user": bool(r[7])}
+            "speaks_as_user": bool(r[7]), "may_confirm": bool(r[8]), "may_forget": bool(r[9])}
 
 
-_COLS = "name, read_ns, write_ns, default_ns, is_admin, created_at, revoked_at, speaks_as_user"
+_COLS = "name, read_ns, write_ns, default_ns, is_admin, created_at, revoked_at, speaks_as_user, may_confirm, may_forget"
 
 
 def create_client(conn: psycopg.Connection, account_id: int, name: str, read_ns: list[str], write_ns: list[str],
                   default_ns: str | None = None, is_admin: bool = False,
-                  speaks_as_user: bool = False) -> tuple[dict, str]:
+                  speaks_as_user: bool = False, may_confirm: bool = False,
+                  may_forget: bool = False) -> tuple[dict, str]:
     """Insert a client in an account and return (client, key). The key is returned only here; only its hash is
     stored. Names are unique within an account and never reused there. speaks_as_user: this client's role=user
-    turns are the user's own words (off by default: they are stored as agent_reported)."""
+    turns are the user's own words (off by default: they are stored as agent_reported). may_confirm and may_forget
+    are off by default too; an agent or squad key must never get may_confirm."""
     if not valid_ns(name):
         raise ApiError(400, "bad_name", "client name must match ^[a-z0-9][a-z0-9_-]{0,62}$")
     if name == ADMIN_NAME:
@@ -162,10 +177,10 @@ def create_client(conn: psycopg.Connection, account_id: int, name: str, read_ns:
     key = generate_key()
     try:
         r = conn.execute(f"""insert into brain.api_client (account_id, name, key_hash, read_ns, write_ns, default_ns,
-                                                         is_admin, speaks_as_user)
-                             values (%s, %s, %s, %s, %s, %s, %s, %s) returning {_COLS}""",
+                                                         is_admin, speaks_as_user, may_confirm, may_forget)
+                             values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) returning {_COLS}""",
                          (account_id, name, hash_key(key), read, write, default_ns, is_admin,
-                          bool(speaks_as_user))).fetchone()
+                          bool(speaks_as_user), bool(may_confirm), bool(may_forget))).fetchone()
     except psycopg.errors.UniqueViolation:
         raise ApiError(409, "name_taken", "a client with that name already exists in this account (names are never reused)") from None
     return _client_row(r), key
@@ -189,6 +204,18 @@ def set_speaks_as_user(conn: psycopg.Connection, account_id: int, name: str, all
     """Grant or withdraw a client's right to store role=user turns as the user's own words. An admin call
     (REST or the CLI), never an MCP tool: the user decides this, not a model."""
     r = conn.execute(f"""update brain.api_client set speaks_as_user = %s
+                         where account_id = %s and name = %s and revoked_at is null returning {_COLS}""",
+                     (bool(allow), account_id, name)).fetchone()
+    if r is None:
+        raise ApiError(404, "not_found", "no active client with that name")
+    return _client_row(r)
+
+
+def set_flag(conn: psycopg.Connection, account_id: int, name: str, flag: str, allow: bool) -> dict:
+    """Grant or withdraw may_confirm or may_forget. An admin call (REST or the CLI), never an MCP tool."""
+    if flag not in ("may_confirm", "may_forget"):
+        raise ValueError(flag)
+    r = conn.execute(f"""update brain.api_client set {flag} = %s
                          where account_id = %s and name = %s and revoked_at is null returning {_COLS}""",
                      (bool(allow), account_id, name)).fetchone()
     if r is None:
