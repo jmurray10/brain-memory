@@ -27,6 +27,19 @@
   an episode also clears `confirmed_by` and `external_ref` (migration 017). Recall returns it with every passage and accepts `confirmed_only`. Export and the
   account export carry it. `brain.cli admin may-confirm NAME` grants the flag; `brain.cli recall --confirmed-only`.
 
+### Fixed
+
+- `review.external_ref` is accepted only with `state: confirmed` (which needs `may_confirm`); with `unreviewed` the
+  capture is refused with a 422. Before, any write key could store and export one.
+- `scripts/readers.py` (the haiku reader), `scripts/claims_eval.py` and `scripts/no_memory_eval.py` read the answer
+  model from `ANSWER_MODEL` and stop with an error naming it when it is unset (`require_models`, which now takes
+  `only=` for a script that needs one name). The Sonnet and Opus reader names and the Opus auditor stay in code:
+  they are evaluation tools, not the service's pins.
+
+### Docs
+
+- SECURITY.md: `confirmed_by` is asserted, not verified, and integration keys come from `admin create-client`.
+
 ### Known leftovers
 
 - Question for the owner: deleting directives and `resolve_conflict` still need only write scope. Should they need
@@ -34,8 +47,8 @@
 - Migration 016's backfill of `may_forget` is not idempotent (it would reset flags if run again). It runs once,
   recorded in `schema_migrations`, so it stays as committed.
 - `scripts/route_eval*.py` now stop with a clear message if `TYPESAFE_MODEL` is not set.
-- `live-eval/config.py` still holds model names in code (a separate harness, not the service), and the reader price
-  tables in `service/scripts/readers.py` and `claims_eval.py` still name models. The service itself reads names
+- `live-eval/config.py` still holds model names in code (a separate harness, not the service), and the Sonnet and Opus
+  reader names in `service/scripts/readers.py` and the Opus auditor in `claims_eval.py` still name models. The service itself reads names
   only from the environment.
 - The CLI `capture` command cannot set the review state; only REST can.
 - A key restored from a backup older than migration 016 has no `may_forget` until an admin grants it.

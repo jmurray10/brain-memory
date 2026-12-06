@@ -26,6 +26,11 @@ tab), not in a public issue. Include what you did, what happened and what you ex
   gateway key only, never to an agent or squad key. Recall can return only confirmed passages (`confirmed_only`).
 - Forget archives and can be undone. Erasing for good needs an admin key and an explicit confirmation, and is
   not available as an MCP tool, so a model cannot erase by mistake.
+- `confirmed_by` and `external_ref` are asserted by the calling service's key and are not verified by the brain: the
+  brain trusts that a key with `may_confirm` really confirmed what it says it did. `external_ref` is accepted only
+  together with a confirmed state. Create integration keys with `python -m brain.cli admin create-client` (every
+  right off, then grant only what the integration needs), not with `setup.connect`: `setup.connect` makes an owner's
+  own key, and that key keeps `may_forget`.
 - Rate limits and spend are kept per account; an optional per-account daily spend cap sits inside the service's.
 
 ## What you must do when you run it
