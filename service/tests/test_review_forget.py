@@ -342,3 +342,53 @@ def test_the_nightly_purge_clears_them_too(client, pool):
         assert core.purge_forgotten(c, 1) == 1
     assert _rows(pool, "select confirmed_by, external_ref, purged_at is not null from brain.episode") == [
         (None, None, True)]
+
+
+# ---------------------------------------------------------------- fix round: admin without may_forget, external_ref
+
+def test_an_admin_key_without_may_forget_cannot_restore_or_erase(client, pool):
+    eid = _episode(client)
+    owner = _key(client, "owner-voice", may_forget=True)
+    assert client.post("/v1/forget", headers=owner, json={"episode_ids": [eid]}).status_code == 200
+    adm = _key(client, "adm", is_admin=True)             # admin, but never granted may_forget
+    listed = {c["name"]: c for c in client.get("/v1/admin/clients", headers=ADMIN).json()["clients"]}
+    assert listed["adm"]["is_admin"] is True and listed["adm"]["may_forget"] is False
+    r = client.post("/v1/admin/restore", headers=adm, json={"episode_ids": [eid]})
+    assert r.status_code == 403 and r.json()["error"] == "forget_not_allowed"
+    r = client.post("/v1/forget", headers=adm, json={"episode_ids": [eid], "purge": True, "confirm_erase": True})
+    assert r.status_code == 403 and r.json()["error"] == "forget_not_allowed"
+    assert _rows(pool, "select deleted_at is not null, purged_at is null from brain.episode") == [(True, True)]
+    # the flag, not the admin bit, is what opens it
+    client.post("/v1/admin/clients/adm/may-forget", headers=ADMIN)
+    assert client.post("/v1/admin/restore", headers=adm, json={"episode_ids": [eid]}).status_code == 200
+
+
+def test_external_ref_needs_a_confirmed_state(client, pool):
+    gate = _key(client, "gateway", may_confirm=True)
+    t = {"role": "assistant", "text": "Reference without a review."}
+    for review in ({"state": "unreviewed", "external_ref": "ticket-9"},):
+        r = cap(client, [{**t, "review": review}], headers=gate)
+        assert r.status_code == 422, r.text            # even a key with may_confirm may not attach it unconfirmed
+        assert "external_ref" in r.text
+    assert _rows(pool, "select count(*) from brain.episode") == [(0,)]
+    ok = cap(client, [{**t, "review": {"state": "unreviewed"}}], headers=gate)    # no ref: fine
+    assert ok.status_code == 200
+    bot = _key(client, "agent")
+    r = cap(client, [{**t, "text": "Another one.", "review": {"state": "unreviewed", "external_ref": "x"}}],
+            headers=bot)
+    assert r.status_code == 422                        # a plain write key cannot plant one either
+    assert _rows(pool, "select count(*) from brain.episode") == [(1,)]
+    r = cap(client, [{**t, "text": "Confirmed with ref.", "review": CONFIRMED}], headers=gate)
+    assert r.status_code == 200
+    assert _rows(pool, "select external_ref from brain.episode where review_state = 'confirmed'") == [("ticket-9",)]
+
+
+def test_a_mixed_batch_with_one_confirmed_turn_from_a_plain_key_writes_nothing(client, pool):
+    bot = _key(client, "agent")
+    turns = [{"role": "assistant", "text": "Plain one."},
+             {"role": "assistant", "text": "Plain two.", "review": {"state": "unreviewed"}},
+             {"role": "assistant", "text": "Confirmed three.", "review": CONFIRMED},
+             {"role": "assistant", "text": "Plain four."}]
+    r = cap(client, turns, headers=bot)
+    assert r.status_code == 403 and r.json()["error"] == "confirm_not_allowed"
+    assert _rows(pool, "select count(*) from brain.episode") == [(0,)]

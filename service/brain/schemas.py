@@ -77,6 +77,9 @@ class ReviewIn(_In):
             raise ValueError("a confirmed turn needs confirmed_by")
         if self.state == "unreviewed" and self.confirmed_by:
             raise ValueError("confirmed_by only goes with state confirmed")
+        if self.state == "unreviewed" and self.external_ref:
+            raise ValueError("external_ref only goes with state confirmed (a confirmed turn needs a key with "
+                             "may_confirm); an unreviewed turn cannot carry an outside reference")
         return self
 
 
